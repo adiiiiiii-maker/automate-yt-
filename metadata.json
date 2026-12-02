@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA YouTube Studio",
+  "description": "AI-powered YouTube automation studio with Gemini research, scripting, multilingual TTS narration, FFmpeg video rendering, thumbnail composer, SEO studio, workflow automation, and official YouTube Data API publishing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

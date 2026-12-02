@@ -1,0 +1,431 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Studio preferences, automation defaults, and usage counters owned strictly by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the settings owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Creator display name."
+        },
+        "defaultLanguage": {
+          "type": "string",
+          "enum": ["English", "Hindi", "Marathi"],
+          "description": "Default script and narration language."
+        },
+        "defaultFormat": {
+          "type": "string",
+          "enum": ["16:9", "9:16"],
+          "description": "Default video aspect ratio."
+        },
+        "requirePublishApproval": {
+          "type": "boolean",
+          "description": "Require explicit user approval before publishing to YouTube."
+        },
+        "autoSaveOutputs": {
+          "type": "boolean",
+          "description": "Automatically persist AI outputs to Firestore."
+        },
+        "defaultPrivacy": {
+          "type": "string",
+          "enum": ["private", "unlisted", "public"],
+          "description": "Default privacy setting for YouTube uploads."
+        },
+        "defaultCategory": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Default YouTube category ID."
+        },
+        "geminiCallsCount": {
+          "type": "integer",
+          "description": "Total AI generation calls tracked for this user."
+        },
+        "videosRenderedCount": {
+          "type": "integer",
+          "description": "Total FFmpeg MP4 renders completed for this user."
+        },
+        "audioGeneratedCount": {
+          "type": "integer",
+          "description": "Total TTS voiceovers generated for this user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of document creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "defaultLanguage",
+        "defaultFormat",
+        "requirePublishApproval",
+        "autoSaveOutputs",
+        "defaultPrivacy",
+        "defaultCategory",
+        "geminiCallsCount",
+        "videosRenderedCount",
+        "audioGeneratedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioProject": {
+      "title": "StudioProject",
+      "description": "End-to-end YouTube production project storing scripts, hooks, SEO metadata, and pipeline status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Working project title."
+        },
+        "niche": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Target content niche."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["English", "Hindi", "Marathi"],
+          "description": "Production language."
+        },
+        "format": {
+          "type": "string",
+          "enum": ["16:9", "9:16"],
+          "description": "Video aspect ratio format."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "scripted", "voiced", "rendered", "ready_for_review", "published"],
+          "description": "Current pipeline stage."
+        },
+        "scriptText": {
+          "type": "string",
+          "maxLength": 25000,
+          "description": "Complete narration script text."
+        },
+        "hook": {
+          "type": "string",
+          "maxLength": 1200,
+          "description": "Opening hook text."
+        },
+        "seoTitle": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Optimized YouTube title."
+        },
+        "seoDescription": {
+          "type": "string",
+          "maxLength": 5000,
+          "description": "Optimized YouTube description."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 30 SEO tags."
+        },
+        "hashtags": {
+          "type": "array",
+          "description": "Up to 15 hashtags."
+        },
+        "youtubeVideoId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Published YouTube video ID if uploaded."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "niche",
+        "language",
+        "format",
+        "status",
+        "scriptText",
+        "hook",
+        "seoTitle",
+        "seoDescription",
+        "tags",
+        "hashtags",
+        "youtubeVideoId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResearchReport": {
+      "title": "ResearchReport",
+      "description": "Saved AI content research report with keywords, competition level, and title suggestions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "niche": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "competitionLevel": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"]
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Up to 30 researched keywords."
+        },
+        "suggestedTitles": {
+          "type": "array",
+          "description": "Up to 15 suggested video titles."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "niche",
+        "summary",
+        "competitionLevel",
+        "keywords",
+        "suggestedTitles",
+        "createdAt"
+      ]
+    },
+    "AutomationWorkflow": {
+      "title": "AutomationWorkflow",
+      "description": "User-configured YouTube automation pipeline with individually toggleable steps.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "niche": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "language": {
+          "type": "string",
+          "enum": ["English", "Hindi", "Marathi"]
+        },
+        "format": {
+          "type": "string",
+          "enum": ["16:9", "9:16"]
+        },
+        "requireApproval": {
+          "type": "boolean"
+        },
+        "enabledSteps": {
+          "type": "array",
+          "description": "List of enabled step keys (max 12)."
+        },
+        "lastRunStatus": {
+          "type": "string",
+          "enum": ["idle", "running", "awaiting_approval", "completed", "failed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "niche",
+        "language",
+        "format",
+        "requireApproval",
+        "enabledSteps",
+        "lastRunStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublishingEntry": {
+      "title": "PublishingEntry",
+      "description": "Record of a YouTube video upload or scheduled publication attempt.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "categoryId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "privacyStatus": {
+          "type": "string",
+          "enum": ["private", "unlisted", "public"]
+        },
+        "scheduledAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_approval", "uploading", "published", "scheduled", "failed"]
+        },
+        "youtubeVideoId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "description",
+        "categoryId",
+        "privacyStatus",
+        "scheduledAt",
+        "status",
+        "youtubeVideoId",
+        "youtubeUrl",
+        "errorMessage",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit trail of studio operations performed by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "warning", "error", "info"]
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "module",
+        "action",
+        "status",
+        "details",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User settings and studio usage counters strictly owned by userId."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProject" },
+      "description": "Production projects created and owned by a single creator."
+    },
+    "/researchReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "Saved AI topic and niche research reports owned by a creator."
+    },
+    "/workflows/{workflowId}": {
+      "schema": { "$ref": "#/entities/AutomationWorkflow" },
+      "description": "Saved automation pipeline configurations owned by a creator."
+    },
+    "/publishingHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/PublishingEntry" },
+      "description": "Publishing queue and upload history owned by a creator."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable studio activity audit logs owned by a creator."
+    }
+  }
+}

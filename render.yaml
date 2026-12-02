@@ -1,0 +1,39 @@
+# Render.com persistent backend blueprint (Docker + FFmpeg + Mounted Persistent Disk)
+# Pair with Vercel frontend (vercel.json + VITE_API_BASE_URL) OR serve both frontend & backend directly from this service.
+services:
+  - type: web
+    name: nexora-youtube-studio
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: nexora-persistent-data
+      mountPath: /data/nexora
+      sizeGB: 10
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: NEXORA_DATA_DIR
+        value: /data/nexora
+      - key: MEDIA_RETENTION_HOURS
+        value: "168"
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: PIXABAY_API_KEY
+        sync: false
+      - key: UNSPLASH_ACCESS_KEY
+        sync: false
+      - key: ERROR_WEBHOOK_URL
+        sync: false

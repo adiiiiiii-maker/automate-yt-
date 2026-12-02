@@ -1,0 +1,327 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidLanguage(val) {
+      return val is string && val in ['English', 'Hindi', 'Marathi'];
+    }
+
+    function isValidFormat(val) {
+      return val is string && val in ['16:9', '9:16'];
+    }
+
+    function isValidPrivacy(val) {
+      return val is string && val in ['private', 'unlisted', 'public'];
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 120));
+    }
+
+    // --- Entity Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserSettings(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'defaultLanguage', 'defaultFormat',
+          'requirePublishApproval', 'autoSaveOutputs', 'defaultPrivacy',
+          'defaultCategory', 'geminiCallsCount', 'videosRenderedCount',
+          'audioGeneratedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'defaultLanguage', 'defaultFormat',
+          'requirePublishApproval', 'autoSaveOutputs', 'defaultPrivacy',
+          'defaultCategory', 'geminiCallsCount', 'videosRenderedCount',
+          'audioGeneratedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && isValidId(data.uid) && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        isValidLanguage(data.defaultLanguage) &&
+        isValidFormat(data.defaultFormat) &&
+        data.requirePublishApproval is bool &&
+        data.autoSaveOutputs is bool &&
+        isValidPrivacy(data.defaultPrivacy) &&
+        data.defaultCategory is string && data.defaultCategory.size() <= 32 &&
+        data.geminiCallsCount is int && data.geminiCallsCount >= 0 && data.geminiCallsCount <= 1000000 &&
+        data.videosRenderedCount is int && data.videosRenderedCount >= 0 && data.videosRenderedCount <= 1000000 &&
+        data.audioGeneratedCount is int && data.audioGeneratedCount >= 0 && data.audioGeneratedCount <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioProject(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'niche', 'language', 'format', 'status',
+          'scriptText', 'hook', 'seoTitle', 'seoDescription',
+          'tags', 'hashtags', 'youtubeVideoId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'niche', 'language', 'format', 'status',
+          'scriptText', 'hook', 'seoTitle', 'seoDescription',
+          'tags', 'hashtags', 'youtubeVideoId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.niche is string && data.niche.size() <= 120 &&
+        isValidLanguage(data.language) &&
+        isValidFormat(data.format) &&
+        data.status is string && data.status in ['draft', 'scripted', 'voiced', 'rendered', 'ready_for_review', 'published'] &&
+        data.scriptText is string && data.scriptText.size() <= 25000 &&
+        data.hook is string && data.hook.size() <= 1200 &&
+        data.seoTitle is string && data.seoTitle.size() <= 150 &&
+        data.seoDescription is string && data.seoDescription.size() <= 5000 &&
+        isValidStringList(data.tags, 30) &&
+        isValidStringList(data.hashtags, 15) &&
+        data.youtubeVideoId is string && data.youtubeVideoId.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidResearchReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'niche', 'summary', 'competitionLevel',
+          'keywords', 'suggestedTitles', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'niche', 'summary', 'competitionLevel',
+          'keywords', 'suggestedTitles', 'createdAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.niche is string && data.niche.size() >= 1 && data.niche.size() <= 120 &&
+        data.summary is string && data.summary.size() <= 6000 &&
+        data.competitionLevel is string && data.competitionLevel in ['Low', 'Medium', 'High'] &&
+        isValidStringList(data.keywords, 30) &&
+        isValidStringList(data.suggestedTitles, 15) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAutomationWorkflow(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'niche', 'language', 'format',
+          'requireApproval', 'enabledSteps', 'lastRunStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'niche', 'language', 'format',
+          'requireApproval', 'enabledSteps', 'lastRunStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.niche is string && data.niche.size() <= 120 &&
+        isValidLanguage(data.language) &&
+        isValidFormat(data.format) &&
+        data.requireApproval is bool &&
+        isValidStringList(data.enabledSteps, 12) &&
+        data.lastRunStatus is string && data.lastRunStatus in ['idle', 'running', 'awaiting_approval', 'completed', 'failed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublishingEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'description', 'categoryId', 'privacyStatus',
+          'scheduledAt', 'status', 'youtubeVideoId', 'youtubeUrl',
+          'errorMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'description', 'categoryId', 'privacyStatus',
+          'scheduledAt', 'status', 'youtubeVideoId', 'youtubeUrl',
+          'errorMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.description is string && data.description.size() <= 5000 &&
+        data.categoryId is string && data.categoryId.size() <= 16 &&
+        isValidPrivacy(data.privacyStatus) &&
+        data.scheduledAt is string && data.scheduledAt.size() <= 64 &&
+        data.status is string && data.status in ['pending_approval', 'uploading', 'published', 'scheduled', 'failed'] &&
+        data.youtubeVideoId is string && data.youtubeVideoId.size() <= 64 &&
+        data.youtubeUrl is string && data.youtubeUrl.size() <= 256 &&
+        data.errorMessage is string && data.errorMessage.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'module', 'action', 'status', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'module', 'action', 'status', 'details', 'createdAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid &&
+        data.module is string && data.module.size() >= 1 && data.module.size() <= 64 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 160 &&
+        data.status is string && data.status in ['success', 'warning', 'error', 'info'] &&
+        data.details is string && data.details.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerUid(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserSettings(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserSettings(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'defaultLanguage', 'defaultFormat',
+            'requirePublishApproval', 'autoSaveOutputs', 'defaultPrivacy',
+            'defaultCategory', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'geminiCallsCount', 'videosRenderedCount', 'audioGeneratedCount', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        isValidStudioProject(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        isValidStudioProject(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'published' &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'niche', 'language', 'format', 'status',
+            'scriptText', 'hook', 'seoTitle', 'seoDescription',
+            'tags', 'hashtags', 'youtubeVideoId', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /researchReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(reportId) &&
+        isValidResearchReport(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(reportId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /workflows/{workflowId} {
+      allow get: if isValidId(workflowId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(workflowId) &&
+        isValidAutomationWorkflow(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(workflowId) &&
+        isValidAutomationWorkflow(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'niche', 'language', 'format',
+            'requireApproval', 'enabledSteps', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastRunStatus', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(workflowId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /publishingHistory/{entryId} {
+      allow get: if isValidId(entryId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidPublishingEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidPublishingEntry(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status != 'published' &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'youtubeVideoId', 'youtubeUrl', 'errorMessage', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'categoryId', 'privacyStatus', 'scheduledAt', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        existing().ownerId == request.auth.uid &&
+        existing().status != 'published';
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
