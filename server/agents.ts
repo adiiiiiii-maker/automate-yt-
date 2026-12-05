@@ -298,8 +298,12 @@ export async function runVoiceAgent(params: {
   format: '16:9' | '9:16';
 }) {
   const voiceName = params.format === '9:16' ? 'Puck' : 'Kore';
+  const safeText = String(params?.text ?? '').trim().slice(0, 3200);
+  if (!safeText) {
+    throw new Error('Voice narration text is empty after script normalization.');
+  }
   const voice = await generateVoiceNarration({
-    text: params.text.slice(0, 3200),
+    text: safeText,
     language: params.language,
     voiceName,
     stylePrompt:
@@ -317,19 +321,40 @@ export async function runVoiceAgent(params: {
  * Unsplash (fallback photos), + Sharp compositor, returning complete per-scene licensing attribution.
  */
 export async function runVisualGenerationAgent(params: {
-  scenes: Array<{
-    sceneNumber: number;
-    heading: string;
-    onScreenText: string;
-    narration: string;
-    visualCue: string;
-    durationSec: number;
-  }>;
+  scenes?: Array<
+    Partial<{
+      sceneNumber: number;
+      heading: string;
+      onScreenText: string;
+      narration: string;
+      visualCue: string;
+      durationSec: number;
+    }> | null
+  >;
   niche?: string;
   format: '16:9' | '9:16';
   preferredMediaProviders?: StockMediaProviderId[];
 }) {
-  const cappedScenes = params.scenes.slice(0, 8);
+  const fallbackTopic = String(params?.niche ?? '').trim() || 'Technology & AI';
+  const validInputScenes = Array.isArray(params?.scenes)
+    ? params.scenes.filter((sc): sc is NonNullable<typeof sc> => Boolean(sc && typeof sc === 'object'))
+    : [];
+
+  const cappedScenes = (
+    validInputScenes.length > 0
+      ? validInputScenes
+      : [
+          {
+            sceneNumber: 1,
+            heading: 'Opening Hook',
+            onScreenText: fallbackTopic.slice(0, 56),
+            narration: fallbackTopic,
+            visualCue: `${fallbackTopic} studio`,
+            durationSec: 5,
+          },
+        ]
+  ).slice(0, 8);
+
   const usedStockProviders = new Set<string>();
   const mediaSources: SceneMediaAttribution[] = [];
   const frames: Array<{
@@ -341,18 +366,36 @@ export async function runVisualGenerationAgent(params: {
 
   for (let i = 0; i < cappedScenes.length; i++) {
     const sc = cappedScenes[i];
+    const safeHeading =
+      String(sc.heading ?? '').trim() ||
+      String(sc.onScreenText ?? '').trim() ||
+      `Scene ${i + 1}`;
+    const safeOnScreenText =
+      String(sc.onScreenText ?? '').trim() || safeHeading;
+    const safeNarration =
+      String(sc.narration ?? '').trim() ||
+      safeOnScreenText ||
+      safeHeading ||
+      fallbackTopic;
+    const safeVisualCue =
+      String(sc.visualCue ?? '').trim() ||
+      safeHeading ||
+      fallbackTopic;
+    const safeSubtitle = safeNarration.slice(0, 165);
+    const safeDurationSec = Math.max(3, Math.min(14, Number(sc.durationSec) || 5));
+
     // Alternate Pixabay stock motion clips (up to 3 scenes) with stock photography for dynamic pacing & fast renders
     const allowStockVideo = i % 2 === 0 && i < 6;
     const rendered = await renderServerSceneFrameBase64({
       sceneNumber: i + 1,
       totalScenes: cappedScenes.length,
-      heading: sc.heading || `Scene ${i + 1}`,
-      onScreenText: sc.onScreenText || sc.heading,
-      subtitle: sc.narration.slice(0, 165),
-      visualQuery: sc.visualCue || sc.heading,
-      fallbackQuery: params.niche,
-      format: params.format,
-      preferredMediaProviders: params.preferredMediaProviders,
+      heading: safeHeading,
+      onScreenText: safeOnScreenText,
+      subtitle: safeSubtitle,
+      visualQuery: safeVisualCue,
+      fallbackQuery: fallbackTopic,
+      format: params?.format === '9:16' ? '9:16' : '16:9',
+      preferredMediaProviders: params?.preferredMediaProviders,
       allowStockVideo,
     });
     if (rendered.providerUsed !== 'sharp-original') {
@@ -362,8 +405,8 @@ export async function runVisualGenerationAgent(params: {
     frames.push({
       frameBase64: rendered.frameBase64,
       videoClipPath: rendered.videoClipPath,
-      durationSec: Math.max(3, Math.min(14, Number(sc.durationSec) || 5)),
-      subtitle: sc.narration.slice(0, 165),
+      durationSec: safeDurationSec,
+      subtitle: safeSubtitle,
     });
   }
 
@@ -466,16 +509,18 @@ export async function runThumbnailAgent(params: {
   recordDailyUsage(params.uid, { geminiCalls: 1, estimatedCostUsd: 0 });
 
   const top = concepts[0];
+  const safeTopic = String(params?.topic ?? params?.niche ?? 'NEW VIDEO').trim() || 'NEW VIDEO';
+  const safeNiche = String(params?.niche ?? safeTopic).trim() || safeTopic;
   const rendered = await renderServerThumbnail({
-    headline: top?.headline || params.topic.slice(0, 32),
-    subheadline: top?.subheadline || params.niche,
-    kicker: top?.kicker || 'INSIGHT',
+    headline: String(top?.headline ?? '').trim() || safeTopic.slice(0, 32),
+    subheadline: String(top?.subheadline ?? '').trim() || safeNiche,
+    kicker: String(top?.kicker ?? '').trim() || 'INSIGHT',
     bgStart: top?.bgStart || '#0A0B0E',
     bgEnd: top?.bgEnd || '#210A14',
     accentColor: top?.accentColor || '#E11D48',
     textColor: top?.textColor || '#FFFFFF',
-    visualQuery: params.topic,
-    fallbackQuery: params.niche,
+    visualQuery: safeTopic,
+    fallbackQuery: safeNiche,
     preferredMediaProviders: params.preferredMediaProviders,
   });
 
@@ -503,7 +548,15 @@ export async function runSeoAgent(params: {
   return seo;
 }
 
-const ALLOWED_MEDIA_PROVIDERS = new Set(['pixabay', 'pixabay-video', 'unsplash', 'sharp-original']);
+const ALLOWED_MEDIA_PROVIDERS = new Set([
+  'pixabay',
+  'pixabay-video',
+  'unsplash',
+  'sharp-original',
+  'ai-video-veo',
+  'ai-video-replicate',
+  'ai-video-fal',
+]);
 
 /**
  * QUALITY CHECK GATE
@@ -525,7 +578,7 @@ export async function runQualityCheck(params: {
   mediaSources?: Array<{
     sceneNumber: number;
     provider: string;
-    mediaType: 'video' | 'image' | 'generated';
+    mediaType: 'video' | 'image' | 'generated' | 'ai_video';
     author: string;
     license: string;
     sourceUrl?: string;

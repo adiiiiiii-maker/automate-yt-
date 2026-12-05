@@ -378,6 +378,15 @@ Requirements:
                 visualCue: { type: Type.STRING },
                 onScreenText: { type: Type.STRING },
               },
+              required: [
+                'sceneNumber',
+                'timestamp',
+                'durationSec',
+                'heading',
+                'narration',
+                'visualCue',
+                'onScreenText',
+              ],
             },
           },
           outroCta: { type: Type.STRING },
@@ -388,12 +397,193 @@ Requirements:
     },
   });
 
-  const data = JSON.parse((response.text ?? '{}').trim());
-  return {
-    ...data,
+  let rawData: Record<string, unknown> = {};
+  try {
+    rawData = JSON.parse(extractJsonBlock(response.text ?? '{}')) as Record<string, unknown>;
+  } catch {
+    rawData = {};
+  }
+
+  return normalizeGeneratedScript(rawData, {
+    topic: params.topic,
+    niche: params.niche,
     language: params.language,
     durationLabel: params.durationLabel,
     style: params.style,
+  });
+}
+
+export interface NormalizedScriptScene {
+  sceneNumber: number;
+  timestamp: string;
+  durationSec: number;
+  heading: string;
+  narration: string;
+  visualCue: string;
+  onScreenText: string;
+}
+
+export interface NormalizedScriptData {
+  title: string;
+  language: string;
+  durationLabel: string;
+  style: string;
+  hook: string;
+  introduction: string;
+  scenes: NormalizedScriptScene[];
+  outroCta: string;
+  fullNarration: string;
+}
+
+function parseDurationFromTimestamp(timestamp: string): number | null {
+  const matches = Array.from(timestamp.matchAll(/(\d{1,2}):(\d{2})/g));
+  if (matches.length >= 2) {
+    const startSec = Number(matches[0][1]) * 60 + Number(matches[0][2]);
+    const endSec = Number(matches[1][1]) * 60 + Number(matches[1][2]);
+    const diff = endSec - startSec;
+    if (Number.isFinite(diff) && diff >= 2 && diff <= 30) {
+      return diff;
+    }
+  }
+  return null;
+}
+
+function splitNarrationIntoSegments(fullNarration: string, count: number): string[] {
+  const clean = fullNarration.replace(/\s+/g, ' ').trim();
+  if (!clean || count <= 0) return [];
+  const sentences = clean
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length >= count) {
+    const out: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor((i * sentences.length) / count);
+      const end = Math.floor(((i + 1) * sentences.length) / count);
+      out.push(sentences.slice(start, Math.max(start + 1, end)).join(' '));
+    }
+    return out;
+  }
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const start = Math.floor((i * words.length) / count);
+    const end = Math.floor(((i + 1) * words.length) / count);
+    out.push(words.slice(start, Math.max(start + 1, end)).join(' '));
+  }
+  return out;
+}
+
+export function normalizeGeneratedScript(
+  raw: Record<string, unknown> | null | undefined,
+  defaults: {
+    topic?: string;
+    niche?: string;
+    language?: string;
+    durationLabel?: string;
+    style?: string;
+  }
+): NormalizedScriptData {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const fallbackTopic = String(defaults.topic || defaults.niche || 'YouTube Video').trim() || 'YouTube Video';
+  const fallbackNiche = String(defaults.niche || fallbackTopic).trim() || fallbackTopic;
+  const title = String(src.title ?? '').trim() || fallbackTopic;
+  const hook = String(src.hook ?? '').trim() || title;
+  const introduction = String(src.introduction ?? '').trim();
+  const outroCta = String(src.outroCta ?? '').trim() || 'Subscribe for more insights.';
+  const rawFullNarration = String(src.fullNarration ?? '').trim();
+
+  const rawScenes = Array.isArray(src.scenes)
+    ? src.scenes.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    : [];
+
+  const narrationPool = rawFullNarration || [hook, introduction].filter(Boolean).join(' ').trim() || title;
+  const fallbackSegments = splitNarrationIntoSegments(narrationPool, Math.max(rawScenes.length, 2));
+
+  let scenes: NormalizedScriptScene[] = rawScenes.map((item, idx) => {
+    const timestamp = String(item.timestamp ?? '').trim() || `0:${String(idx * 5).padStart(2, '0')}`;
+    const rawDur = Number(item.durationSec);
+    const parsedDur = parseDurationFromTimestamp(timestamp);
+    const durationSec = Math.max(
+      3,
+      Math.min(20, Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : parsedDur ?? 5)
+    );
+    const visualCue = String(item.visualCue ?? '').trim();
+    const rawHeading = String(item.heading ?? '').trim();
+    const rawOnScreenText = String(item.onScreenText ?? '').trim();
+    const rawNarration = String(item.narration ?? '').trim();
+
+    const narration =
+      rawNarration ||
+      fallbackSegments[idx] ||
+      rawOnScreenText ||
+      rawHeading ||
+      visualCue ||
+      title;
+    const heading =
+      rawHeading ||
+      rawOnScreenText ||
+      (idx === 0 ? 'Opening Hook' : `Scene ${idx + 1}`);
+    const onScreenText =
+      rawOnScreenText ||
+      rawHeading ||
+      narration.split(/\s+/).slice(0, 7).join(' ') ||
+      heading;
+
+    return {
+      sceneNumber: Number.isFinite(Number(item.sceneNumber)) && Number(item.sceneNumber) > 0
+        ? Math.round(Number(item.sceneNumber))
+        : idx + 1,
+      timestamp,
+      durationSec,
+      heading,
+      narration,
+      visualCue: visualCue || `${heading} ${fallbackNiche}`.trim(),
+      onScreenText,
+    };
+  });
+
+  if (scenes.length === 0) {
+    scenes = [
+      {
+        sceneNumber: 1,
+        timestamp: '0:00',
+        durationSec: 5,
+        heading: 'Opening Hook',
+        narration: hook,
+        visualCue: `${fallbackNiche} studio opening`,
+        onScreenText: title.slice(0, 56),
+      },
+      {
+        sceneNumber: 2,
+        timestamp: '0:05',
+        durationSec: 6,
+        heading: 'Core Breakdown',
+        narration: introduction || fallbackSegments[1] || `Key insights on ${fallbackTopic}.`,
+        visualCue: `${fallbackNiche} editorial breakdown`,
+        onScreenText: `Key Insights: ${fallbackNiche}`.slice(0, 56),
+      },
+    ];
+  }
+
+  const fullNarration =
+    rawFullNarration ||
+    [hook, introduction, ...scenes.map((s) => s.narration), outroCta]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(' ');
+
+  return {
+    title,
+    language: String(src.language ?? defaults.language ?? 'English').trim() || 'English',
+    durationLabel: String(src.durationLabel ?? defaults.durationLabel ?? '60 seconds').trim() || '60 seconds',
+    style: String(src.style ?? defaults.style ?? 'Documentary Explainer').trim() || 'Documentary Explainer',
+    hook,
+    introduction,
+    scenes,
+    outroCta,
+    fullNarration,
   };
 }
 

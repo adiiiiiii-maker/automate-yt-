@@ -12,6 +12,7 @@ import {
   runVisualGenerationAgent,
   runVoiceAgent,
 } from './agents.ts';
+import { normalizeGeneratedScript } from './gemini.ts';
 import { registerProtectedMediaResolver } from './media.ts';
 import { recordServerError, recordWorkerHeartbeat } from './monitor.ts';
 import {
@@ -761,43 +762,37 @@ async function executeProductionPipeline(jobId: string): Promise<void> {
       return `Wrote original script "${scriptData.title}" (${scriptData.scenes.length} scenes in ${job.language})`;
     });
 
-    // Restore full persisted script on retry/crash recovery instead of losing generated scenes
+    // Restore and normalize full persisted script on retry/crash recovery so partial scenes never crash downstream stages
     if (!scriptData) {
       const job = getLive();
-      if (job.artifacts.persistedScript && job.artifacts.persistedScript.scenes?.length > 0) {
-        scriptData = job.artifacts.persistedScript;
-      } else {
-        scriptData = {
+      const restored = normalizeGeneratedScript(
+        (job.artifacts.persistedScript as Record<string, unknown> | undefined) ?? {
           title: job.artifacts.scriptTitle || job.artifacts.topic || job.niche,
-          language: job.language,
-          durationLabel: job.videoDuration,
-          style: 'Documentary Explainer',
           hook: job.artifacts.hook || job.artifacts.topic || job.niche,
           introduction: job.artifacts.researchSummary || '',
-          scenes: [
-            {
-              sceneNumber: 1,
-              timestamp: '0:00',
-              durationSec: 5,
-              heading: 'Opening Hook',
-              narration: job.artifacts.hook || job.artifacts.topic || job.niche,
-              visualCue: `${job.niche} dark studio`,
-              onScreenText: job.artifacts.scriptTitle || job.artifacts.topic || job.niche,
-            },
-            {
-              sceneNumber: 2,
-              timestamp: '0:05',
-              durationSec: 6,
-              heading: 'Core Breakdown',
-              narration: job.artifacts.researchSummary || `Key insights on ${job.niche}.`,
-              visualCue: `${job.niche} analysis`,
-              onScreenText: `Key Insights: ${job.niche}`,
-            },
-          ],
-          outroCta: 'Subscribe for more insights.',
-          fullNarration: `${job.artifacts.hook || ''} ${job.artifacts.researchSummary || ''}`.trim(),
-        };
-      }
+        },
+        {
+          topic: job.artifacts.topic || job.artifacts.scriptTitle || job.niche,
+          niche: job.niche,
+          language: job.language,
+          durationLabel: job.videoDuration,
+          style: job.format === '9:16' ? 'Fast-Paced Storytelling' : 'Documentary Explainer',
+        }
+      );
+      scriptData = restored;
+      mutateJobRecord(jobId, (j) => {
+        j.artifacts.persistedScript = restored;
+        j.artifacts.sceneCount = restored.scenes.length;
+      });
+    } else {
+      const job = getLive();
+      scriptData = normalizeGeneratedScript(scriptData as unknown as Record<string, unknown>, {
+        topic: job.artifacts.topic || job.artifacts.scriptTitle || job.niche,
+        niche: job.niche,
+        language: job.language,
+        durationLabel: job.videoDuration,
+        style: job.format === '9:16' ? 'Fast-Paced Storytelling' : 'Documentary Explainer',
+      });
     }
 
     // 4. AI VOICE
@@ -908,7 +903,9 @@ async function executeProductionPipeline(jobId: string): Promise<void> {
         topic: job.artifacts.scriptTitle || job.artifacts.topic || job.niche,
         niche: job.niche,
         language: job.language,
-        scriptExcerpt: scriptData!.fullNarration.slice(0, 1800),
+        scriptExcerpt: String(
+          scriptData?.fullNarration || scriptData?.hook || job.artifacts.topic || job.niche || ''
+        ).slice(0, 1800),
       });
       const hashtags: string[] = (seo.hashtags || []).map(String).filter(Boolean);
       const baseDesc = (seo.description || '').trim();

@@ -204,7 +204,7 @@ export interface AutonomousJob {
     mediaSources?: Array<{
       sceneNumber: number;
       provider: string;
-      mediaType: 'video' | 'image' | 'generated';
+      mediaType: 'video' | 'image' | 'generated' | 'ai_video';
       author: string;
       license: string;
       sourceUrl?: string;

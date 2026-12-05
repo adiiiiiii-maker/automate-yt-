@@ -434,8 +434,14 @@ export interface JobApprovalState {
 
 export interface SceneMediaSource {
   sceneNumber: number;
-  provider: StockMediaProviderId | 'pixabay-video' | 'sharp-original';
-  mediaType: 'video' | 'image' | 'generated';
+  provider:
+    | StockMediaProviderId
+    | 'pixabay-video'
+    | 'sharp-original'
+    | 'ai-video-veo'
+    | 'ai-video-replicate'
+    | 'ai-video-fal';
+  mediaType: 'video' | 'image' | 'generated' | 'ai_video';
   author: string;
   license: string;
   sourceUrl?: string;

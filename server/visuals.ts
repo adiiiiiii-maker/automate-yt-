@@ -11,7 +11,7 @@ import {
 } from './mediaProviders.ts';
 
 function escapeXml(str: string): string {
-  return str
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -20,7 +20,7 @@ function escapeXml(str: string): string {
 }
 
 function wrapLines(text: string, maxCharsPerLine: number, maxLines: number): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const words = String(text ?? '').trim().split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let current = '';
 
@@ -56,8 +56,14 @@ export interface ServerSceneFrameInput {
 
 export interface SceneMediaAttribution {
   sceneNumber: number;
-  provider: StockMediaProviderId | 'pixabay-video' | 'sharp-original';
-  mediaType: 'video' | 'image' | 'generated';
+  provider:
+    | StockMediaProviderId
+    | 'pixabay-video'
+    | 'sharp-original'
+    | 'ai-video-veo'
+    | 'ai-video-replicate'
+    | 'ai-video-fal';
+  mediaType: 'video' | 'image' | 'generated' | 'ai_video';
   author: string;
   license: string;
   sourceUrl?: string;
@@ -74,7 +80,7 @@ const STOP_WORDS = new Set([
 function buildSearchFallbacks(primary: string, heading: string, fallback?: string): string[] {
   const queries: string[] = [];
   const pushClean = (raw?: string) => {
-    if (!raw) return;
+    if (!raw || typeof raw !== 'string') return;
     const words = raw
       .replace(/[^a-zA-Z0-9\s]/g, ' ')
       .split(/\s+/)
@@ -112,37 +118,46 @@ export async function renderServerSceneFrameBase64(
   providerUsed: StockMediaProviderId | 'pixabay-video' | 'sharp-original';
   attribution: SceneMediaAttribution;
 }> {
-  const width = input.format === '9:16' ? 720 : 1280;
-  const height = input.format === '9:16' ? 1280 : 720;
-  const accent = input.accentHex || ACCENT_PALETTE[(input.sceneNumber - 1) % ACCENT_PALETTE.length];
-  const padX = input.format === '9:16' ? 56 : 88;
-  const barY = input.format === '9:16' ? 72 : 48;
+  const safeSceneNumber = Math.max(1, Number(input?.sceneNumber) || 1);
+  const safeTotalScenes = Math.max(safeSceneNumber, Number(input?.totalScenes) || 1);
+  const safeHeading = String(input?.heading ?? '').trim() || `Scene ${safeSceneNumber}`;
+  const safeOnScreenText = String(input?.onScreenText ?? '').trim() || safeHeading;
+  const safeSubtitle = String(input?.subtitle ?? '').trim();
+  const safeVisualQuery = String(input?.visualQuery ?? '').trim() || safeHeading;
+  const safeFallbackQuery = typeof input?.fallbackQuery === 'string' ? input.fallbackQuery : undefined;
+  const safeFormat: '16:9' | '9:16' = input?.format === '9:16' ? '9:16' : '16:9';
+
+  const width = safeFormat === '9:16' ? 720 : 1280;
+  const height = safeFormat === '9:16' ? 1280 : 720;
+  const accent = input?.accentHex || ACCENT_PALETTE[(safeSceneNumber - 1) % ACCENT_PALETTE.length];
+  const padX = safeFormat === '9:16' ? 56 : 88;
+  const barY = safeFormat === '9:16' ? 72 : 48;
   const barWidth = width - padX * 2;
-  const progressWidth = Math.round(barWidth * (input.sceneNumber / Math.max(1, input.totalScenes)));
+  const progressWidth = Math.round(barWidth * (safeSceneNumber / Math.max(1, safeTotalScenes)));
 
   const headlineLines = wrapLines(
-    input.onScreenText || input.heading,
-    input.format === '9:16' ? 18 : 28,
+    safeOnScreenText,
+    safeFormat === '9:16' ? 18 : 28,
     4
   );
-  const subLines = wrapLines(input.subtitle || '', input.format === '9:16' ? 34 : 58, 3);
+  const subLines = wrapLines(safeSubtitle, safeFormat === '9:16' ? 34 : 58, 3);
 
-  const titleFontSize = input.format === '9:16' ? 50 : 58;
-  const titleStartY = input.format === '9:16' ? 430 : 275;
+  const titleFontSize = safeFormat === '9:16' ? 50 : 58;
+  const titleStartY = safeFormat === '9:16' ? 430 : 275;
   const ruleY = titleStartY + headlineLines.length * Math.round(titleFontSize * 1.24) + 16;
 
   const subFontSize = 24;
   const subBoxH = subLines.length > 0 ? subLines.length * 36 + 38 : 0;
-  const subBoxY = height - subBoxH - (input.format === '9:16' ? 105 : 48);
+  const subBoxY = height - subBoxH - (safeFormat === '9:16' ? 105 : 48);
 
-  const orientation = input.format === '9:16' ? 'portrait' : 'landscape';
-  const providerOrder = resolveProviderOrder(input.preferredMediaProviders);
-  const candidateQueries = buildSearchFallbacks(input.visualQuery, input.heading, input.fallbackQuery);
+  const orientation = safeFormat === '9:16' ? 'portrait' : 'landscape';
+  const providerOrder = resolveProviderOrder(input?.preferredMediaProviders);
+  const candidateQueries = buildSearchFallbacks(safeVisualQuery, safeHeading, safeFallbackQuery);
 
   // Attempt Pixabay stock video clip when requested and Pixabay is prioritized & configured
   let stockVideoPath: string | undefined;
   let videoAttribution: SceneMediaAttribution | null = null;
-  if (input.allowStockVideo && isPixabayConfigured() && providerOrder[0] === 'pixabay') {
+  if (input?.allowStockVideo && isPixabayConfigured() && providerOrder[0] === 'pixabay') {
     for (const q of candidateQueries) {
       const clip = await fetchPixabayVideoBuffer({
         query: q,
@@ -155,7 +170,7 @@ export async function renderServerSceneFrameBase64(
         fs.writeFileSync(safePath, clip.buffer);
         stockVideoPath = safePath;
         videoAttribution = {
-          sceneNumber: input.sceneNumber,
+          sceneNumber: safeSceneNumber,
           provider: 'pixabay-video',
           mediaType: 'video',
           author: clip.author,
@@ -173,7 +188,7 @@ export async function renderServerSceneFrameBase64(
       stockPhoto = await fetchStockImageBuffer({
         query: q,
         orientation,
-        preferredOrder: input.preferredMediaProviders,
+        preferredOrder: input?.preferredMediaProviders,
       });
       if (stockPhoto) break;
     }
@@ -198,7 +213,7 @@ export async function renderServerSceneFrameBase64(
   <rect x="${padX}" y="${barY}" width="${barWidth}" height="5" rx="2.5" fill="rgba(255,255,255,0.14)"/>
   <rect x="${padX}" y="${barY}" width="${progressWidth}" height="5" rx="2.5" fill="${accent}"/>
   <text x="${padX}" y="${barY + 42}" fill="rgba(244,245,247,0.72)" font-family="Noto Sans, Noto Sans Devanagari, DejaVu Sans, sans-serif" font-size="20" font-weight="600">
-    ${escapeXml(`SCENE ${String(input.sceneNumber).padStart(2, '0')} / ${String(input.totalScenes).padStart(2, '0')}  ·  ${input.heading.slice(0, 48)}`)}
+    ${escapeXml(`SCENE ${String(safeSceneNumber).padStart(2, '0')} / ${String(safeTotalScenes).padStart(2, '0')}  ·  ${safeHeading.slice(0, 48)}`)}
   </text>
   ${headlineLines
     .map(
@@ -233,7 +248,7 @@ export async function renderServerSceneFrameBase64(
   let pngBuffer: Buffer;
   let providerUsed: StockMediaProviderId | 'sharp-original' = 'sharp-original';
   let attribution: SceneMediaAttribution = {
-    sceneNumber: input.sceneNumber,
+    sceneNumber: safeSceneNumber,
     provider: 'sharp-original',
     mediaType: 'generated',
     author: 'NEXORA Studio Compositor',
@@ -252,7 +267,7 @@ export async function renderServerSceneFrameBase64(
         .toBuffer();
       providerUsed = stockPhoto.provider;
       attribution = {
-        sceneNumber: input.sceneNumber,
+        sceneNumber: safeSceneNumber,
         provider: stockPhoto.provider,
         mediaType: 'image',
         author: stockPhoto.author,
@@ -338,7 +353,7 @@ export async function renderServerThumbnail(params: {
   <rect width="${width}" height="${height}" fill="url(#tglow)"/>
   <rect x="0" y="${height - 16}" width="${width}" height="16" fill="${accent}"/>
   <text x="84" y="170" fill="${accent}" font-family="Noto Sans, Noto Sans Devanagari, DejaVu Sans, sans-serif" font-size="30" font-weight="700">
-    ${escapeXml((params.kicker || 'DEEP DIVE').toUpperCase().slice(0, 32))}
+    ${escapeXml(String(params?.kicker || 'DEEP DIVE').toUpperCase().slice(0, 32))}
   </text>
   ${lines
     .map(
@@ -347,7 +362,7 @@ export async function renderServerThumbnail(params: {
     )
     .join('\n  ')}
   <text x="84" y="${Math.min(height - 64, 290 + lines.length * 106 + 34)}" fill="rgba(244,245,247,0.9)" font-family="Noto Sans, Noto Sans Devanagari, DejaVu Sans, sans-serif" font-size="34" font-weight="600">
-    ${escapeXml((params.subheadline || '').slice(0, 56))}
+    ${escapeXml(String(params?.subheadline ?? '').slice(0, 56))}
   </text>
 </svg>`;
 

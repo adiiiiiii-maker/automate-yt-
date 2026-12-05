@@ -506,3 +506,285 @@ export async function renderVideoWithFFmpeg(req: RenderVideoRequest): Promise<{
     fs.rmSync(jobDir, { recursive: true, force: true });
   }
 }
+
+export interface AssembleAiClipInput {
+  clipPath: string;
+  durationSec: number;
+  subtitle: string;
+}
+
+export interface AssembleAiVideoRequest {
+  clips: AssembleAiClipInput[];
+  format: '16:9' | '9:16';
+  transition: 'fade' | 'wipeleft' | 'slideleft' | 'dissolve' | 'none';
+  burnSubtitles: boolean;
+  audioId?: string;
+  uploadedVoicePath?: string;
+  bgmPreset: 'none' | 'ambient_pad' | 'lo_fi_pulse' | 'cinematic_drone';
+  uploadedBgmPath?: string;
+  bgmVolume?: number;
+  colorGrade?: 'studio' | 'cinematic' | 'vibrant' | 'none';
+  preserveClipAudio?: boolean;
+}
+
+/**
+ * Pure moving-video FFmpeg editor for Real AI Video Generation Engine.
+ * Strictly requires real MP4 clips for every scene — NEVER falls back to static images or Ken Burns zoompan.
+ */
+export async function assembleAiVideoClipsWithFFmpeg(req: AssembleAiVideoRequest): Promise<{
+  videoId: string;
+  videoUrl: string;
+  srtUrl: string;
+  sizeBytes: number;
+  durationSec: number;
+  width: number;
+  height: number;
+  format: '16:9' | '9:16';
+}> {
+  ensureMediaDir();
+
+  if (!Array.isArray(req.clips) || req.clips.length === 0 || req.clips.length > 24) {
+    throw new Error('Provide between 1 and 24 generated AI video clips to assemble.');
+  }
+
+  const width = req.format === '9:16' ? 720 : 1280;
+  const height = req.format === '9:16' ? 1280 : 720;
+  const jobId = `aivid_${crypto.randomBytes(8).toString('hex')}`;
+
+  const validatedClips: Array<{ clipPath: string; durationSec: number; subtitle: string; hasAudio: boolean }> = [];
+  for (let i = 0; i < req.clips.length; i++) {
+    const clip = req.clips[i];
+    const resolvedClip = path.resolve(clip.clipPath);
+    if (!resolvedClip.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolvedClip)) {
+      throw new Error(`Missing generated AI video clip for scene ${i + 1}. Refusing to substitute stock images.`);
+    }
+    const probe = await probeMediaStreams(resolvedClip);
+    if (!probe.valid || !probe.hasVideo || probe.durationSec < 1) {
+      throw new Error(`Scene ${i + 1} video clip failed stream validation (duration=${probe.durationSec}s).`);
+    }
+    const targetDur = Math.max(2, Math.min(30, Number(clip.durationSec) || probe.durationSec));
+    validatedClips.push({
+      clipPath: resolvedClip,
+      durationSec: Math.min(targetDur, Math.max(2, probe.durationSec)),
+      subtitle: clip.subtitle || '',
+      hasAudio: probe.hasAudio,
+    });
+  }
+
+  // Resolve optional voiceover audio (Hindi, Marathi, or English)
+  let voicePath: string | null = null;
+  if (req.uploadedVoicePath && fs.existsSync(req.uploadedVoicePath)) {
+    voicePath = req.uploadedVoicePath;
+  } else if (req.audioId) {
+    const candidate = resolveSafeMediaPath(`${req.audioId}.wav`);
+    if (fs.existsSync(candidate)) {
+      voicePath = candidate;
+    }
+  }
+
+  const durations = validatedClips.map((c) => c.durationSec);
+  const totalClipDur = durations.reduce((acc, d) => acc + d, 0);
+
+  // Write synchronized SRT subtitles
+  const srtFilename = `${jobId}.srt`;
+  const srtPublicPath = resolveSafeMediaPath(srtFilename);
+  const srtContent = buildSrtContent(
+    validatedClips.map((c, idx) => ({
+      frameBase64: '',
+      durationSec: durations[idx],
+      subtitle: c.subtitle,
+    }))
+  );
+  fs.writeFileSync(srtPublicPath, srtContent, 'utf-8');
+
+  const ffmpegArgs: string[] = ['-y'];
+  const transitionDur = req.transition !== 'none' && validatedClips.length > 1 ? 0.45 : 0;
+  const filterParts: string[] = [];
+  let nextInputIdx = 0;
+
+  for (let i = 0; i < validatedClips.length; i++) {
+    const sc = validatedClips[i];
+    const clipDur = i < validatedClips.length - 1 ? durations[i] + transitionDur : durations[i];
+    const clipIdx = nextInputIdx++;
+    // Loop only if voiceover/transition padding slightly exceeds clip length
+    ffmpegArgs.push('-stream_loop', '-1', '-t', clipDur.toFixed(2), '-i', sc.clipPath);
+    filterParts.push(
+      `[${clipIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=24,setsar=1,trim=duration=${clipDur.toFixed(2)},setpts=PTS-STARTPTS,format=yuv420p[v${i}]`
+    );
+  }
+
+  let voiceInputIndex = -1;
+  if (voicePath) {
+    voiceInputIndex = nextInputIdx++;
+    ffmpegArgs.push('-i', voicePath);
+  }
+
+  let bgmInputIndex = -1;
+  const bgmExpr = !req.uploadedBgmPath ? getBgmExpression(req.bgmPreset) : null;
+  if (req.uploadedBgmPath && fs.existsSync(req.uploadedBgmPath)) {
+    bgmInputIndex = nextInputIdx++;
+    ffmpegArgs.push('-stream_loop', '-1', '-t', totalClipDur.toFixed(2), '-i', req.uploadedBgmPath);
+  } else if (bgmExpr) {
+    bgmInputIndex = nextInputIdx++;
+    ffmpegArgs.push(
+      '-f',
+      'lavfi',
+      '-t',
+      totalClipDur.toFixed(2),
+      '-i',
+      `aevalsrc=${bgmExpr}:s=44100:d=${totalClipDur.toFixed(2)}`
+    );
+  }
+
+  let videoLabel = 'v0';
+  if (validatedClips.length > 1) {
+    if (req.transition === 'none') {
+      const concatInputs = validatedClips.map((_, i) => `[v${i}]`).join('');
+      filterParts.push(`${concatInputs}concat=n=${validatedClips.length}:v=1:a=0[vcat]`);
+      videoLabel = 'vcat';
+    } else {
+      const allowedTransitions = new Set(['fade', 'wipeleft', 'slideleft', 'dissolve']);
+      const transName = allowedTransitions.has(req.transition) ? req.transition : 'fade';
+      let offset = durations[0];
+      let prev = 'v0';
+      for (let i = 1; i < validatedClips.length; i++) {
+        const out = i === validatedClips.length - 1 ? 'vxf' : `vx${i}`;
+        filterParts.push(
+          `[${prev}][v${i}]xfade=transition=${transName}:duration=${transitionDur.toFixed(2)}:offset=${offset.toFixed(2)}[${out}]`
+        );
+        prev = out;
+        offset += durations[i];
+      }
+      videoLabel = 'vxf';
+    }
+  }
+
+  const postEffects: string[] = [];
+  if (req.colorGrade === 'cinematic') {
+    postEffects.push('eq=contrast=1.06:saturation=1.10:brightness=-0.01');
+  } else if (req.colorGrade === 'vibrant') {
+    postEffects.push('eq=contrast=1.05:saturation=1.16');
+  } else if (req.colorGrade === 'studio') {
+    postEffects.push('eq=contrast=1.03:saturation=1.06');
+  }
+  if (postEffects.length > 0) {
+    filterParts.push(`[${videoLabel}]${postEffects.join(',')},format=yuv420p[vfx]`);
+    videoLabel = 'vfx';
+  }
+
+  if (req.burnSubtitles && srtContent.trim().length > 0) {
+    const escapedSrt = srtPublicPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+    const fontSize = req.format === '9:16' ? 14 : 18;
+    filterParts.push(
+      `[${videoLabel}]subtitles='${escapedSrt}':force_style='FontName=DejaVu Sans,FontSize=${fontSize},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=3,Outline=1,Shadow=0,MarginV=36'[vsub]`
+    );
+    videoLabel = 'vsub';
+  }
+
+  const bgmVol = Math.max(0.05, Math.min(0.6, Number(req.bgmVolume ?? 0.16)));
+  const bgmFadeOutStart = Math.max(0.5, Number((totalClipDur - 1.0).toFixed(2)));
+  let audioLabel = 'aout';
+
+  if (voiceInputIndex >= 0 && bgmInputIndex >= 0) {
+    filterParts.push(
+      `[${voiceInputIndex}:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11,volume=1.0[avoice]`
+    );
+    filterParts.push(
+      `[${bgmInputIndex}:a]aformat=sample_rates=44100:channel_layouts=stereo,lowpass=f=2400,volume=${bgmVol.toFixed(2)},afade=t=in:st=0:d=0.6,afade=t=out:st=${bgmFadeOutStart}:d=0.9[abgm]`
+    );
+    filterParts.push(`[avoice][abgm]amix=inputs=2:duration=longest:dropout_transition=2[aout]`);
+  } else if (voiceInputIndex >= 0) {
+    filterParts.push(
+      `[${voiceInputIndex}:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11[aout]`
+    );
+  } else if (bgmInputIndex >= 0) {
+    filterParts.push(
+      `[${bgmInputIndex}:a]aformat=sample_rates=44100:channel_layouts=stereo,lowpass=f=2800,volume=${(bgmVol * 1.4).toFixed(2)},afade=t=in:st=0:d=0.6,afade=t=out:st=${bgmFadeOutStart}:d=0.9[aout]`
+    );
+  } else {
+    filterParts.push(`anullsrc=r=44100:cl=stereo,atrim=0:${totalClipDur.toFixed(2)}[aout]`);
+  }
+
+  const outFilename = `${jobId}.mp4`;
+  const outPath = resolveSafeMediaPath(outFilename);
+
+  ffmpegArgs.push(
+    '-filter_complex',
+    filterParts.join(';'),
+    '-map',
+    `[${videoLabel}]`,
+    '-map',
+    `[${audioLabel}]`,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '22',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-t',
+    totalClipDur.toFixed(2),
+    '-movflags',
+    '+faststart',
+    outPath
+  );
+
+  await execFileAsync('ffmpeg', ffmpegArgs, { timeout: 180_000, maxBuffer: 10 * 1024 * 1024 });
+
+  const stat = fs.statSync(outPath);
+  const actualDuration = (await probeAudioDuration(outPath)) || totalClipDur;
+
+  return {
+    videoId: jobId,
+    videoUrl: `/api/media/${outFilename}`,
+    srtUrl: `/api/media/${srtFilename}`,
+    sizeBytes: stat.size,
+    durationSec: Number(actualDuration.toFixed(1)),
+    width,
+    height,
+    format: req.format,
+  };
+}
+
+export async function extractVideoThumbnailFrame(
+  videoPath: string,
+  outputId?: string
+): Promise<{ thumbnailId: string; thumbnailUrl: string; thumbnailPath: string }> {
+  ensureMediaDir();
+  const resolvedVideo = path.resolve(videoPath);
+  if (!resolvedVideo.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(resolvedVideo)) {
+    throw new Error('Video file not found for thumbnail extraction.');
+  }
+  const thumbId = outputId || `aithumb_${crypto.randomBytes(6).toString('hex')}`;
+  const thumbFilename = `${thumbId}.png`;
+  const thumbPath = resolveSafeMediaPath(thumbFilename);
+
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-ss',
+      '0.5',
+      '-i',
+      resolvedVideo,
+      '-vframes',
+      '1',
+      '-vf',
+      'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720',
+      thumbPath,
+    ],
+    { timeout: 20_000 }
+  );
+
+  return {
+    thumbnailId: thumbId,
+    thumbnailUrl: `/api/media/${thumbFilename}`,
+    thumbnailPath: thumbPath,
+  };
+}
+
